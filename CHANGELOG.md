@@ -7,6 +7,36 @@ versions follow [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28 - `tauri signer` works, and `--ci` only where it exists
+
+**Did you make an updater key with `Tauri.Signer.Generate(...).SetPassword(...)` on 0.2.0 to 0.3.0? That key has an empty password.** Anyone who gets the key file can sign updates with it. Make a new key pair. An installed app accepts only updates signed for the public key it was built with, so first ship one update that is signed with the old key and contains the new public key. To sign with the old key, give an empty password, `new Secret("old key", "")`: with your real one the CLI says "Wrong password for that key".
+
+Everything below was checked with `@tauri-apps/cli` 2.13.1 and 2.0.0.
+
+### Fixed
+
+- **`Tauri.Info`, `Tauri.Icon`, `Tauri.Migrate`, `Tauri.Signer.Sign` and most `Tauri.Raw` calls failed with `unexpected argument '--ci'`** ([#19](https://github.com/tamp-build/tamp-tauri/issues/19)). `--ci` was added to every verb; of the typed ones only `build` and `signer generate` have it. The 0.1.0 entry below, which says every verb gets it, was wrong. You can remove a `.SetCi(false)` that you added to get past the error.
+  - `Tauri.Raw` now passes exactly the arguments you give it. **If you call a verb that has `--ci` through `Raw`** (`init`, `bundle`, `build`, `signer generate`, the mobile verbs), add `"--ci"` to the arguments yourself, or the CLI can stop and ask a question. It also reads the `CI` variable, which most build servers set.
+  - `SetConfigPath` on a verb without `--config` now throws and names the verb. The CLI refused such a call before.
+
+- **`Tauri.Signer.Generate` ignored the password** ([#20](https://github.com/tamp-build/tamp-tauri/issues/20)). It was put in an environment variable that `tauri signer generate` does not read. It is now passed with `--password`, the only way the CLI accepts it.
+  - The password is therefore on the command line of that one command. Tamp masks it in its own output, but the operating system's process list shows it while the command runs. The 0.2.0 entry below, which says it never is, no longer holds for `Generate`.
+  - `SetPassword` with a null or empty secret throws, instead of making a key without a password. So does a password with one of `" % & | < > ^` when the CLI is a batch file, as it is for an npm install on Windows: `cmd.exe` would change it.
+  - `SetNoPassword()` failed, because it emitted a `--no-password` flag that does not exist. It now makes a key without a password.
+
+- **`Tauri.Signer.Sign` could not use a key file** ([#21](https://github.com/tamp-build/tamp-tauri/issues/21)). The path went to `-k`, which takes the key itself. A key given as text did work, but was on the command line and was not masked. If you signed that way and your build logs or process lists are open to others, replace the key.
+  - The key and its password now reach the CLI in environment variables only. Both the current names and the ones tauri-cli 2.0 to 2.9 reads are set, so the password also works on those versions.
+  - `SetForce()` emitted `-f`, which is the key path option, so the call failed.
+
+### Added
+
+- `TauriSignerSignSettings.SetPrivateKeyPath(string)` for a key file and `SetPrivateKey(Secret)` for the key itself, with the properties `PrivateKeyPath` and `PrivateKeySecret`. Set exactly one.
+
+### Deprecated
+
+- `SetPrivateKey(string)` and `PrivateKey` on the sign settings. They still work: text that is a key is treated as a secret, anything else as a path.
+- `SetForce()` and `Force` on the sign settings. They do nothing: the CLI always replaces an existing `.sig`.
+
 ## [0.3.0] - 2026-11-20 - .NET 11 in, .NET 8 and .NET 9 out
 
 ### Changed
