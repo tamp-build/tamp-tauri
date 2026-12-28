@@ -22,11 +22,11 @@ public static class Tauri
     /// <summary>Nested verbs under <c>tauri signer</c> — minisign key generation + artifact signing for Tauri's updater (TAM-190, 0.2.0).</summary>
     public static class Signer
     {
-        /// <summary><c>tauri signer generate -w &lt;path&gt;</c> — produce a minisign key pair. Password is routed via the <c>TAURI_SIGNING_PRIVATE_KEY_PASSWORD</c> env var.</summary>
+        /// <summary><c>tauri signer generate -w &lt;path&gt;</c> — produce a minisign key pair. The password goes on the command line, the only place the CLI accepts it; see <see cref="TauriSignerGenerateSettings.Password"/>.</summary>
         public static CommandPlan Generate(Tool tool, Action<TauriSignerGenerateSettings> configure)
             => Run<TauriSignerGenerateSettings>(tool, configure);
 
-        /// <summary><c>tauri signer sign -k &lt;key&gt; &lt;file&gt;</c> — sign an artifact and write <c>&lt;file&gt;.sig</c> next to it. Password is routed via the <c>TAURI_SIGNING_PRIVATE_KEY_PASSWORD</c> env var.</summary>
+        /// <summary><c>tauri signer sign -f &lt;key file&gt; &lt;file&gt;</c> — sign an artifact and write <c>&lt;file&gt;.sig</c> next to it. A key given as a <see cref="Secret"/>, and the password, are handed over in environment variables.</summary>
         public static CommandPlan Sign(Tool tool, Action<TauriSignerSignSettings> configure)
             => Run<TauriSignerSignSettings>(tool, configure);
 
@@ -39,7 +39,7 @@ public static class Tauri
     public static CommandPlan Migrate(Tool tool, Action<TauriMigrateSettings>? configure = null)
         => Run<TauriMigrateSettings>(tool, configure);
 
-    /// <summary>Raw escape hatch for verbs not yet typed (e.g. <c>tauri plugin</c>, <c>tauri init</c>).</summary>
+    /// <summary>Raw escape hatch for verbs not yet typed (e.g. <c>tauri plugin</c>, <c>tauri init</c>). The CLI gets exactly these arguments, so add <c>--ci</c> yourself where the verb has it.</summary>
     public static CommandPlan Raw(Tool tool, params string[] arguments)
     {
         if (tool is null) throw new ArgumentNullException(nameof(tool));

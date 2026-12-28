@@ -79,13 +79,28 @@ The sidecar staging step that was previously documented in `BUILD_NOTES.md` and 
 | `Tauri.Info(...)` | `tauri info` | Diagnostic snapshot of toolchain — useful in CI logs. |
 | `Tauri.Icon(...)` | `tauri icon <png> [--output dir]` | Generate platform icon sets from a source PNG. |
 | `Tauri.Migrate(...)` | `tauri migrate` | v1 → v2 project migration. |
-| `Tauri.Raw(...)` | `tauri <anything>` | Escape hatch — covers `plugin`, `init`, `signer`, etc. |
+| `Tauri.Signer.Generate(...)` | `tauri signer generate -w <path>` | Make an updater key pair. `SetPassword` or `SetNoPassword`, `SetForce`. |
+| `Tauri.Signer.Sign(...)` | `tauri signer sign <file>` | Write `<file>.sig`. The key comes from `SetPrivateKeyPath` or `SetPrivateKey(Secret)`. |
+| `Tauri.Raw(...)` | `tauri <anything>` | Escape hatch — covers `plugin`, `init`, etc. The CLI gets exactly the arguments you pass. |
 
-`--ci` defaults to ON for every verb (turn off via `.SetCi(false)` for interactive runs).
+`--ci` is on by default for the two verbs that have it, `build` and `signer generate`. Turn it off with `.SetCi(false)` for interactive runs. The other verbs never get it. `SetConfigPath` (`--config`) is for `build` only.
 
-### What's deferred
+### Signing updater artifacts
 
-`tauri signer generate` and `tauri signer sign` are not yet typed in 0.1.0 — filed as **TAM-190** for a 0.2.0 wave when an adopter actually needs to sign updater artifacts. (Originally this needed `Tamp.Tauri.V2` on `Tamp.Core`'s `InternalsVisibleTo` list to safely `Reveal()` the password into `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; as of Tamp.Core **1.6.0** `Secret.Reveal()` is public and TAMP004-gated, so the deferral now is just about the unwritten verb surface.) Until then, `Tauri.Raw(tool, "signer", "generate", ...)` with adopter-managed env covers the case.
+```csharp
+[Secret("Updater key", EnvironmentVariable = "UPDATER_KEY")] readonly Secret UpdaterKey = null!;
+[Secret("Updater key password", EnvironmentVariable = "UPDATER_KEY_PASSWORD")] readonly Secret UpdaterKeyPassword = null!;
+
+Target SignInstaller => _ => _
+    .Executes(() => Tauri.Signer.Sign(TauriCli, s => s
+        .SetPrivateKey(UpdaterKey)            // the text of the key file; or .SetPrivateKeyPath("keys/updater.key")
+        .SetPassword(UpdaterKeyPassword)
+        .SetFile("App.msi")));
+```
+
+`Sign` hands the key and the password to the CLI in environment variables, so neither is on the command line. The CLI refuses a key path while the environment also holds a key in `TAURI_SIGNING_PRIVATE_KEY`; in a build that has this variable, use `SetPrivateKey(Secret)`.
+
+`Generate` is different: `tauri signer generate` accepts a password on its command line only. Tamp masks it in its own output, but the operating system's process list shows it while the command runs, so make the key on a machine you trust. On Windows, where the npm install of the CLI is a batch file, a password with one of `" % & | < > ^` is refused, because `cmd.exe` would change it.
 
 ## `ExternalBinPath` — the load-bearing helper
 

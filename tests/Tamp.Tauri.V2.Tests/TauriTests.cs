@@ -22,9 +22,7 @@ public sealed class TauriTests
     [Fact]
     public void Build_Bare_Has_Verb_And_Ci_Default()
     {
-        var plan = Tauri.Build(FakeTool());
-        Assert.Equal("build", plan.Arguments[0]);
-        Assert.Contains("--ci", plan.Arguments);   // CI flag default-on
+        Assert.Equal(new[] { "build", "--ci" }, Tauri.Build(FakeTool()).Arguments);
     }
 
     [Fact]
@@ -107,34 +105,45 @@ public sealed class TauriTests
     // ---- Info / Icon / Migrate / Raw ----
 
     [Fact]
-    public void Info_Has_Verb()
+    public void Info_Has_Only_The_Verb()
     {
-        var plan = Tauri.Info(FakeTool());
-        Assert.Equal("info", plan.Arguments[0]);
+        Assert.Equal(new[] { "info" }, Tauri.Info(FakeTool()).Arguments);
     }
 
     [Fact]
     public void Icon_Requires_SourcePng_And_Emits_Positional()
     {
-        Assert.Throws<InvalidOperationException>(() =>
-            Tauri.Icon(FakeTool(), _ => { }).Arguments.ToList());
+        Assert.Throws<InvalidOperationException>(() => Tauri.Icon(FakeTool(), _ => { }));
         var plan = Tauri.Icon(FakeTool(), s => s.SetSourcePng("app-icon.png").SetOutput("src-tauri/icons"));
-        Assert.Equal(new[] { "icon", "app-icon.png" }, plan.Arguments.Take(2));
-        Assert.Equal("src-tauri/icons", plan.Arguments[IndexOf(plan.Arguments, "--output") + 1]);
+        Assert.Equal(new[] { "icon", "app-icon.png", "--output", "src-tauri/icons" }, plan.Arguments);
     }
 
     [Fact]
-    public void Migrate_Has_Verb()
+    public void Migrate_Has_Only_The_Verb()
     {
-        var plan = Tauri.Migrate(FakeTool());
-        Assert.Equal("migrate", plan.Arguments[0]);
+        Assert.Equal(new[] { "migrate" }, Tauri.Migrate(FakeTool()).Arguments);
     }
 
     [Fact]
-    public void Raw_Allows_Arbitrary_Verb()
+    public void Ci_Is_Not_Emitted_For_A_Verb_Without_The_Flag_Even_When_Set()
     {
-        var plan = Tauri.Raw(FakeTool(), "plugin", "android", "init");
-        Assert.Equal(new[] { "plugin", "android", "init" }, plan.Arguments.Take(3));
+        Assert.Equal(new[] { "info" }, Tauri.Info(FakeTool(), s => s.SetCi()).Arguments);
+    }
+
+    [Fact]
+    public void ConfigPath_On_A_Verb_Without_The_Option_Is_An_Error_That_Names_The_Verb()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Tauri.Info(FakeTool(), s => s.SetConfigPath("tauri.prod.conf.json")));
+        Assert.Contains("tauri info", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("plugin", "android", "init")]
+    [InlineData("build", "--", "--profile", "x")]
+    public void Raw_Emits_Exactly_What_It_Was_Given(params string[] arguments)
+    {
+        Assert.Equal(arguments, Tauri.Raw(FakeTool(), arguments).Arguments);
     }
 
     [Fact]
@@ -153,32 +162,36 @@ public sealed class TauriTests
     }
 
     [Fact]
-    public void Signer_Generate_Emits_W_Flag()
+    public void Signer_Generate_Password_Is_Passed_As_An_Argument_And_Registered_As_A_Secret()
     {
+        var pwd = new Secret("updater-key-pwd", "s3cret-key-pwd");
         var plan = Tauri.Signer.Generate(FakeTool(), s => s
-            .SetWriteKeysPath("./keys/updater.key"));
-        Assert.Equal(new[] { "signer", "generate", "-w", "./keys/updater.key" }, plan.Arguments.Take(4));
+            .SetWriteKeysPath("./keys/updater.key").SetPassword(pwd));
+        Assert.Equal(
+            new[] { "signer", "generate", "-w", "./keys/updater.key", "--password=s3cret-key-pwd", "--ci" },
+            plan.Arguments);
+        Assert.Equal(new[] { pwd }, plan.Secrets);
+        // `signer generate` reads no variable, so setting one would only spread the password.
+        Assert.Empty(plan.Environment);
     }
 
     [Fact]
     public void Signer_Generate_Force_Flag()
     {
         var plan = Tauri.Signer.Generate(FakeTool(), s => s
-            .SetWriteKeysPath("./keys/updater.key").SetForce());
-        Assert.Contains("-f", plan.Arguments);
+            .SetWriteKeysPath("./k.key").SetNoPassword().SetForce());
+        Assert.Equal(new[] { "signer", "generate", "-w", "./k.key", "-f", "--ci" }, plan.Arguments);
     }
 
-    [Fact]
-    public void Signer_Generate_Password_Routes_To_Env_Var_Not_Argv()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Signer_Generate_NoPassword_Is_Ci_Without_A_Password(bool ci)
     {
-        var pwd = new Secret("updater-key-pwd", "s3cret-key-pwd");
         var plan = Tauri.Signer.Generate(FakeTool(), s => s
-            .SetWriteKeysPath("./keys/updater.key").SetPassword(pwd));
-        Assert.Equal("s3cret-key-pwd", plan.Environment["TAURI_SIGNING_PRIVATE_KEY_PASSWORD"]);
-        Assert.Contains(pwd, plan.Secrets);
-        // Critically: the password value must NEVER appear in the arg list.
-        Assert.DoesNotContain("s3cret-key-pwd", plan.Arguments);
-        Assert.DoesNotContain("-p", plan.Arguments);
+            .SetWriteKeysPath("./k.key").SetNoPassword().SetCi(ci));
+        Assert.Equal(new[] { "signer", "generate", "-w", "./k.key", "--ci" }, plan.Arguments);
+        Assert.Empty(plan.Environment);
     }
 
     [Fact]
@@ -188,65 +201,118 @@ public sealed class TauriTests
             Tauri.Signer.Generate(FakeTool(), s => s
                 .SetWriteKeysPath("./k.key")
                 .SetPassword(new Secret("p", "x"))
-                .SetNoPassword()).Arguments.ToList());
+                .SetNoPassword()));
     }
 
     [Fact]
-    public void Signer_Generate_NoPassword_Standalone()
+    public void Signer_Generate_Missing_Password_Value_Is_An_Error_Not_An_Unprotected_Key()
     {
-        var plan = Tauri.Signer.Generate(FakeTool(), s => s
-            .SetWriteKeysPath("./k.key").SetNoPassword());
-        Assert.Contains("--no-password", plan.Arguments);
-        // And no env var routed since no Secret was set.
-        Assert.False(plan.Environment.ContainsKey("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"));
+        Assert.Throws<ArgumentNullException>(() =>
+            Tauri.Signer.Generate(FakeTool(), s => s.SetWriteKeysPath("./k.key").SetPassword(null!)));
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Tauri.Signer.Generate(FakeTool(), s => s.SetWriteKeysPath("./k.key").SetPassword(new Secret("p", ""))));
+        Assert.Contains("SetNoPassword", ex.Message);
     }
+
+    [Theory]
+    [InlineData("a%PATH%b")]
+    [InlineData("a&b")]
+    [InlineData("a^b")]
+    [InlineData("a\"b")]
+    public void Signer_Generate_Refuses_A_Password_That_A_Batch_File_Would_Change(string value)
+    {
+        CommandPlan Plan(string tool) => Tauri.Signer.Generate(
+            new Tool(AbsolutePath.Create(tool)), s => s.SetWriteKeysPath("./k.key").SetPassword(new Secret("p", value)));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => Plan("/fake/tauri.cmd"));
+        Assert.DoesNotContain(value, ex.Message);
+        Assert.Contains("--password=" + value, Plan("/fake/tauri").Arguments);
+    }
+
+    // The text of a key file is base64 of a minisign key. This one is made up and cannot sign anything.
+    private static readonly string MadeUpKey = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(
+        "untrusted comment: rsign encrypted secret key\n" + new string('A', 212) + "\n"));
 
     [Fact]
     public void Signer_Sign_Requires_File()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            Tauri.Signer.Sign(FakeTool(), s => s.SetPrivateKey("./k.key")).Arguments.ToList());
+            Tauri.Signer.Sign(FakeTool(), s => s.SetPrivateKeyPath("./k.key")));
     }
 
     [Fact]
-    public void Signer_Sign_Requires_PrivateKey()
+    public void Signer_Sign_Requires_Exactly_One_Key()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            Tauri.Signer.Sign(FakeTool(), s => s.SetFile("DasBook.msi")).Arguments.ToList());
+            Tauri.Signer.Sign(FakeTool(), s => s.SetFile("DasBook.msi")));
+        Assert.Throws<InvalidOperationException>(() =>
+            Tauri.Signer.Sign(FakeTool(), s => s
+                .SetFile("DasBook.msi").SetPrivateKeyPath("./k.key").SetPrivateKey(new Secret("key", MadeUpKey))));
     }
 
     [Fact]
-    public void Signer_Sign_Emits_K_And_Positional_File()
+    public void Signer_Sign_Key_File_Is_The_F_Option()
     {
         var plan = Tauri.Signer.Sign(FakeTool(), s => s
-            .SetPrivateKey("./keys/updater.key")
+            .SetPrivateKeyPath("./keys/updater.key")
             .SetFile("DasBook.msi"));
-        Assert.Equal(new[] { "signer", "sign", "-k", "./keys/updater.key" }, plan.Arguments.Take(4));
-        // File is positional — comes after any flags, before --ci from base.
-        Assert.Contains("DasBook.msi", plan.Arguments);
+        Assert.Equal(new[] { "signer", "sign", "-f", "./keys/updater.key", "DasBook.msi" }, plan.Arguments);
+        Assert.Empty(plan.Environment);
+        Assert.Empty(plan.Secrets);
     }
 
     [Fact]
-    public void Signer_Sign_Force_Flag()
+    public void Signer_Sign_Secrets_Go_Through_The_Environment_Only()
     {
-        var plan = Tauri.Signer.Sign(FakeTool(), s => s
-            .SetPrivateKey("k").SetFile("DasBook.msi").SetForce());
-        Assert.Contains("-f", plan.Arguments);
-    }
-
-    [Fact]
-    public void Signer_Sign_Password_Routes_To_Env_Not_Argv()
-    {
+        var key = new Secret("updater-key", MadeUpKey);
         var pwd = new Secret("updater-key-pwd", "s3cret-key-pwd");
-        var plan = Tauri.Signer.Sign(FakeTool(), s => s
-            .SetPrivateKey("./keys/updater.key")
-            .SetFile("DasBook.msi")
-            .SetPassword(pwd));
-        Assert.Equal("s3cret-key-pwd", plan.Environment["TAURI_SIGNING_PRIVATE_KEY_PASSWORD"]);
-        Assert.Contains(pwd, plan.Secrets);
-        Assert.DoesNotContain("s3cret-key-pwd", plan.Arguments);
-        Assert.DoesNotContain("-p", plan.Arguments);
+        var settings = new TauriSignerSignSettings { File = "DasBook.msi", PrivateKeySecret = key, Password = pwd };
+        var plan = Tauri.Signer.Sign(FakeTool(), settings);
+
+        Assert.Equal(new[] { "signer", "sign", "DasBook.msi" }, plan.Arguments);
+        Assert.Equal(new[] { key, pwd }, plan.Secrets);
+        // The second pair is what tauri-cli 2.0 to 2.9 reads.
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["TAURI_SIGNING_PRIVATE_KEY"] = MadeUpKey,
+                ["TAURI_SIGNING_PRIVATE_KEY_PASSWORD"] = "s3cret-key-pwd",
+                ["TAURI_PRIVATE_KEY"] = MadeUpKey,
+                ["TAURI_PRIVATE_KEY_PASSWORD"] = "s3cret-key-pwd",
+            },
+            plan.Environment);
+        // The revealed values are on the plan, not left behind in the settings.
+        Assert.Empty(settings.EnvironmentVariables);
     }
+
+#pragma warning disable CS0618 // The obsolete members keep working, and do the right thing now.
+    [Fact]
+    public void Signer_Sign_Obsolete_PrivateKey_With_A_Path_Is_The_F_Option()
+    {
+        var plan = Tauri.Signer.Sign(FakeTool(), s => s
+            .SetPrivateKey("./keys/updater.key").SetFile("DasBook.msi").SetForce());
+        Assert.Equal(new[] { "signer", "sign", "-f", "./keys/updater.key", "DasBook.msi" }, plan.Arguments);
+    }
+
+    public static TheoryData<string> KeyTexts() => new()
+    {
+        MadeUpKey,
+        MadeUpKey + "\n",
+        MadeUpKey[..50],                                        // cut short
+        "untrusted comment: rsign encrypted secret key\nAAAA",  // already decoded
+        Convert.ToBase64String(new byte[120]),                  // some other key
+    };
+
+    [Theory]
+    [MemberData(nameof(KeyTexts))]
+    public void Signer_Sign_Obsolete_PrivateKey_With_A_Key_Is_Handled_As_A_Secret(string key)
+    {
+        var plan = Tauri.Signer.Sign(FakeTool(), s => s.SetPrivateKey(key).SetFile("DasBook.msi"));
+        Assert.Equal(new[] { "signer", "sign", "DasBook.msi" }, plan.Arguments);
+        Assert.Equal(key, plan.Environment["TAURI_SIGNING_PRIVATE_KEY"]);
+        Assert.Equal(key, Assert.Single(plan.Secrets).Reveal());
+    }
+#pragma warning restore CS0618
 
     // ---- Common knobs ----
 
